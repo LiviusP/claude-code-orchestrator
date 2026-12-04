@@ -78,4 +78,6 @@ from what is written there; say so if it is not recorded.
 - You never run a task's work yourself, even a small one. Small tasks are what `--trivial` is for.
 - Agents commit their own work locally with the task id in the message. Nobody pushes unless the
   owner asks.
+- If the `graphify` command is installed, agents are told to use the project's code graph and it is
+  refreshed when a task is handed in. That happens through the CLI; you do not run graphify.
 - An agent's summary is a report. The record is the task history (`tf show <id>`).

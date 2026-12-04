@@ -89,12 +89,34 @@ tf block ID --note TEXT   tf unblock ID --note TEXT
 tf dashboard
 ```
 
+## Optional: a code graph with graphify
+
+Every agent starts with no knowledge of your code, so much of its effort goes into finding its way
+around. If the [graphify](https://github.com/Graphify-Labs/graphify) command line is installed,
+taskflow uses it to shorten that:
+
+- each agent's brief tells it to ask the code graph before searching file by file, and to confirm
+  what it learns by reading the file;
+- the graph is rebuilt automatically whenever an implementer hands in a task;
+- `tf init` adds `graphify-out/` to `.gitignore`.
+
+Without graphify nothing changes. To enable it, install the CLI yourself, pinned to a version you
+have looked at (the PyPI package is `graphifyy`, with a double y), then run `tf init` again:
+
+```bash
+uv tool install graphifyy==<version>
+```
+
+taskflow only ever runs `graphify update .`, which parses code locally without an LLM. It never
+installs or upgrades graphify and never invokes the `/graphify` skill. Set `TASKFLOW_NO_GRAPHIFY=1`
+to switch the integration off.
+
 ## What is in this repository
 
 ```
 SKILL.md              instructions for the main session (the orchestrator)
 scripts/tasks.py      the CLI over the database
-agents/*.md           the brief each agent receives
+agents/*.md           the brief each agent receives (graphify.md is added when graphify is installed)
 templates/STATE.md    starting point for a project's STATE.md
 tests/test_tasks.py   CLI tests: python3 tests/test_tasks.py
 ```

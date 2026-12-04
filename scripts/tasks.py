@@ -19,7 +19,9 @@ Pipeline:  backlog -> ready -> review -> done      (+ blocked, from any open sta
 import argparse
 import datetime as dt
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 
 DIR = ".orchestrator"
@@ -66,6 +68,11 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 """
+GRAPH = os.path.join("graphify-out", "graph.json")
+GRAPH_EXISTS = ("This project has a code graph in `graphify-out/`. It is refreshed automatically each time a "
+                "task is handed in.")
+GRAPH_ABSENT = ("This project has no code graph yet. Build it once with `graphify update .` (local, no LLM), "
+                "then use it.")
 STATE_FALLBACK = "# STATE\n\n## Current state\n_Nothing recorded yet._\n\n## Journal\n"
 
 
@@ -180,6 +187,44 @@ def one_line(s, n):
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+# ---------------------------------------------------------------- graphify (optional)
+
+def graphify_bin():
+    """Path of the graphify CLI, or None when it is absent or switched off."""
+    if os.environ.get("TASKFLOW_NO_GRAPHIFY") == "1":
+        return None
+    return shutil.which("graphify")
+
+
+def graph_hint(root):
+    """Text added to every brief when graphify is installed; '' otherwise."""
+    if not graphify_bin():
+        return ""
+    try:
+        with open(os.path.join(skill_dir(), "agents", "graphify.md")) as fh:
+            text = fh.read().strip()
+    except OSError:
+        return ""
+    return text.replace("{GRAPH}", GRAPH_EXISTS if os.path.isfile(os.path.join(root, GRAPH)) else GRAPH_ABSENT)
+
+
+def refresh_graph(root):
+    """Rebuild an existing graph after code changed. Never fails the caller. Returns a status line or ''."""
+    exe = graphify_bin()
+    if not exe or not os.path.isfile(os.path.join(root, GRAPH)):
+        return ""
+    try:
+        p = subprocess.run([exe, "update", "."], cwd=root, capture_output=True, text=True, timeout=180)
+        if p.returncode == 0:
+            return "code graph refreshed"
+        why = one_line(p.stderr or p.stdout, 120) or f"exit {p.returncode}"
+    except subprocess.TimeoutExpired:
+        why = "timed out after 180s"
+    except OSError as e:
+        why = str(e)
+    return f"WARNING: `graphify update .` failed ({why}); the code graph may be stale"
+
+
 # ---------------------------------------------------------------- journal
 
 def state_path(root):
@@ -226,16 +271,20 @@ def cmd_init(args):
         fh.write(f'#!/bin/sh\nexec python3 "{os.path.realpath(__file__)}" "$@"\n')
     os.chmod(wrapper, 0o755)
     made_state = ensure_state(root)
+    ignore = [f"{DIR}/"] + (["graphify-out/"] if graphify_bin() else [])
     gi = os.path.join(root, ".gitignore")
     lines = []
     if os.path.exists(gi):
         with open(gi) as fh:
             lines = fh.read().splitlines()
-    if f"{DIR}/" not in [l.strip() for l in lines]:
+    missing = [e for e in ignore if e not in [l.strip() for l in lines]]
+    if missing:
         with open(gi, "a") as fh:
-            fh.write(("\n" if lines and lines[-1].strip() else "") + f"{DIR}/\n")
+            fh.write(("\n" if lines and lines[-1].strip() else "") + "".join(e + "\n" for e in missing))
     print(f"taskflow: {'created' if fresh else 'kept existing'} {DIR}/{DB} in {root}")
-    print(f"taskflow: STATE.md {'created' if made_state else 'kept'}; {DIR}/ is in .gitignore")
+    print(f"taskflow: STATE.md {'created' if made_state else 'kept'}; .gitignore covers {', '.join(ignore)}")
+    if len(ignore) > 1:
+        print("taskflow: graphify found; agents will be told to use the code graph")
     print(f"taskflow: run commands as  {DIR}/tf <command>")
 
 
@@ -363,6 +412,9 @@ def cmd_brief(args):
         die(f"cannot read the {args.role} brief: {e}")
     print(f"Project root: {root}\nRun every `{DIR}/tf` command from the project root.\n")
     print(brief.replace("{ID}", str(t["id"])))
+    hint = graph_hint(root)
+    if hint:
+        print("\n" + hint)
     print("\n---\n")
     print(render_task(con, t))
 
@@ -402,6 +454,10 @@ def cmd_move(args):
     if journal:
         append_journal(root, t, *journal)
     print(f"#{t['id']} {frm} -> {to}" + (" · journal entry added to STATE.md" if journal else ""))
+    if frm == "ready" and to in ("review", "done"):      # the implementer just changed code
+        status = refresh_graph(root)
+        if status:
+            print(f"taskflow: {status}")
 
 
 def cmd_block(args):

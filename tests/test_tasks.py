@@ -12,7 +12,9 @@ import unittest
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "scripts", "tasks.py")
 
 
-class Flow(unittest.TestCase):
+class Project:
+    """Helpers: a fresh temp project and a way to run the CLI in it."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.realpath(self.tmp.name)
@@ -21,8 +23,11 @@ class Flow(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def tf(self, *args, ok=True, cwd=None):
-        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=cwd or self.root, capture_output=True, text=True)
+    def tf(self, *args, ok=True, cwd=None, env=None):
+        # graphify is switched off unless a test passes its own environment
+        env = env or {**os.environ, "TASKFLOW_NO_GRAPHIFY": "1"}
+        p = subprocess.run([sys.executable, SCRIPT, *args], cwd=cwd or self.root, capture_output=True, text=True,
+                           env=env)
         if ok:
             self.assertEqual(p.returncode, 0, p.stderr)
             return p.stdout
@@ -44,6 +49,8 @@ class Flow(unittest.TestCase):
         self.tf("move", tid, "ready")
         return tid
 
+
+class Flow(Project, unittest.TestCase):
     def test_init_creates_project_files_and_is_idempotent(self):
         for f in (".orchestrator/tasks.db", ".orchestrator/tf", "STATE.md", ".gitignore"):
             self.assertTrue(os.path.exists(os.path.join(self.root, f)), f)
@@ -181,6 +188,103 @@ class Flow(unittest.TestCase):
     def test_outside_a_project(self):
         with tempfile.TemporaryDirectory() as other:
             self.assertIn("run `init`", self.tf("list", ok=False, cwd=other))
+
+
+class Graphify(Project, unittest.TestCase):
+    """The optional graphify integration, driven by a stand-in `graphify` on PATH."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(os.path.realpath(self.tmp.name), "project")
+        self.bin = os.path.join(os.path.realpath(self.tmp.name), "bin")
+        os.makedirs(self.root)
+        os.makedirs(self.bin)
+        self.calls = os.path.join(self.bin, "calls.log")
+        self.fake(0)
+        base = {k: v for k, v in os.environ.items() if k != "TASKFLOW_NO_GRAPHIFY"}
+        self.on = {**base, "PATH": self.bin}
+        self.absent = {**base, "PATH": os.path.join(self.bin, "nothing-here")}
+        self.tf("init", env=self.on)
+
+    def fake(self, code):
+        path = os.path.join(self.bin, "graphify")
+        with open(path, "w") as fh:
+            fh.write(f'#!/bin/sh\necho "$PWD: $*" >> "{self.calls}"\necho "parse error" >&2\nexit {code}\n')
+        os.chmod(path, 0o755)
+
+    def build_graph(self):
+        os.makedirs(os.path.join(self.root, "graphify-out"))
+        with open(os.path.join(self.root, "graphify-out", "graph.json"), "w") as fh:
+            fh.write("{}")
+
+    def log(self):
+        if not os.path.exists(self.calls):
+            return ""
+        with open(self.calls) as fh:
+            return fh.read()
+
+    def handed_in(self, env, **kw):
+        tid = self.ready(**kw)
+        return tid, self.tf("move", tid, "done" if kw.get("trivial") else "review", "--note", "n", env=env)
+
+    def test_init_ignores_graph_output_only_when_graphify_is_installed(self):
+        self.assertIn("graphify-out/", self.read(".gitignore"))
+        with tempfile.TemporaryDirectory() as other:
+            self.tf("init", cwd=other, env=self.absent)
+            with open(os.path.join(other, ".gitignore")) as fh:
+                self.assertEqual(fh.read(), ".orchestrator/\n")
+
+    def test_brief_tells_agents_to_build_then_to_query(self):
+        self.tf("add", "T")
+        out = self.tf("brief", "planner", env=self.on)
+        self.assertIn("no code graph yet", out)
+        self.assertIn("graphify update .", out)
+        self.assertNotIn("{GRAPH}", out)
+        self.build_graph()
+        out = self.tf("brief", "planner", env=self.on)
+        self.assertIn("has a code graph", out)
+        self.assertIn('graphify query "<question>"', out)
+        self.assertLess(out.index("Code graph (graphify)"), out.index("# Task #1"))
+
+    def test_brief_is_silent_without_graphify_or_when_switched_off(self):
+        self.tf("add", "T")
+        self.build_graph()
+        self.assertNotIn("graphify", self.tf("brief", "planner", env=self.absent))
+        self.assertNotIn("graphify", self.tf("brief", "planner", env={**self.on, "TASKFLOW_NO_GRAPHIFY": "1"}))
+
+    def test_hand_in_refreshes_an_existing_graph(self):
+        self.build_graph()
+        _, out = self.handed_in(self.on)
+        self.assertIn("code graph refreshed", out)
+        self.assertEqual(self.log(), f"{self.root}: update .\n")
+        _, out = self.handed_in(self.on, trivial=True)
+        self.assertIn("code graph refreshed", out)
+        self.assertEqual(self.log().count("update ."), 2)
+
+    def test_no_refresh_without_a_graph_or_on_moves_that_change_no_code(self):
+        tid, out = self.handed_in(self.on)
+        self.assertNotIn("graph", out)
+        self.build_graph()
+        self.tf("move", tid, "ready", "--note", "rejected", env=self.on)
+        self.tf("move", tid, "review", "--note", "again", env=self.on)
+        self.assertEqual(self.log().count("update ."), 1)
+        self.tf("move", tid, "done", "--note", "ok", env=self.on)
+        self.assertEqual(self.log().count("update ."), 1)
+
+    def test_no_refresh_when_absent_or_switched_off(self):
+        self.build_graph()
+        for env in (self.absent, {**self.on, "TASKFLOW_NO_GRAPHIFY": "1"}):
+            _, out = self.handed_in(env)
+            self.assertNotIn("graph", out)
+        self.assertEqual(self.log(), "")
+
+    def test_a_failing_refresh_warns_but_the_move_stands(self):
+        self.build_graph()
+        self.fake(3)
+        tid, out = self.handed_in(self.on)
+        self.assertIn("WARNING", out)
+        self.assertIn("parse error", out)
+        self.assertIn("status: review", self.tf("show", tid))
 
 
 if __name__ == "__main__":
