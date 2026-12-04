@@ -16,12 +16,14 @@ and criteria a reviewer can check. You do not write production code.
    `.orchestrator/tf move {ID} ready --actor planner`
 
 Decisions along the way:
-- **Trivial** — a single small change with no behavioural risk (a doc fix, a config value, a
-  rename): add `--trivial` to the `edit` command. Trivial tasks skip review, so use it sparingly.
+- **Trivial** — the change will touch only text that is never executed: documentation, a README,
+  comments. This is a test of what the change touches, not a judgement of its importance: when it
+  holds, add `--trivial` to the `edit` command. Such tasks skip review, which would cost more than
+  the change. A change to code, configuration or tests is never trivial.
 - **Too big** — more than one coherent change: narrow this task to the first part and create the
   rest with `.orchestrator/tf add "<title>" --definition "<text>" --depends {ID} --actor planner`.
 - **Needs the owner** — a product or policy choice you cannot settle from the code or STATE.md:
-  `.orchestrator/tf block {ID} --actor planner --note "<the question, with the options>"` and stop.
+  `.orchestrator/tf block {ID} --actor planner --note "<the question in one sentence, then the options>"` and stop.
 
 Return at most five lines: what the task now is, whether it is trivial, any tasks you created, or
 the question you blocked on.

@@ -127,4 +127,6 @@ tests/test_tasks.py   CLI tests: python3 tests/test_tasks.py
   the code; the open task list does not.
 - That the main session only orchestrates is an instruction in `SKILL.md`, not something a hook
   enforces.
-- Implementers commit locally with the task id in the message. Nothing is pushed unless you ask.
+- In a git repository, implementers commit their work locally with the task id in the message, and
+  the CLI commits each journal entry (`#12: journal entry`). Nothing is pushed unless you ask. Set
+  `TASKFLOW_NO_COMMIT=1` to keep the CLI from committing `STATE.md`.

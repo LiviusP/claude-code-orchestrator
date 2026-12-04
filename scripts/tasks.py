@@ -225,6 +225,34 @@ def refresh_graph(root):
     return f"WARNING: `graphify update .` failed ({why}); the code graph may be stale"
 
 
+# ---------------------------------------------------------------- git
+
+def git(root, *args):
+    """(ok, output) of a git command in the project. ok is False when git is missing."""
+    try:
+        p = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=60)
+        return p.returncode == 0, (p.stdout if p.returncode == 0 else p.stderr or p.stdout).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+
+
+def in_git(root):
+    ok, out = git(root, "rev-parse", "--is-inside-work-tree")
+    return ok and out == "true"
+
+
+def commit_journal(root, task):
+    """Commit the journal entry just written, and nothing else. Returns a status line or ''."""
+    if os.environ.get("TASKFLOW_NO_COMMIT") == "1" or not in_git(root):
+        return ""
+    ok, out = git(root, "add", "--", "STATE.md")
+    if ok:
+        ok, out = git(root, "commit", "-q", "-m", f"#{task['id']}: journal entry", "--only", "--", "STATE.md")
+    if ok:
+        return "journal entry committed"
+    return f"WARNING: could not commit STATE.md ({one_line(out, 120)}); commit it yourself"
+
+
 # ---------------------------------------------------------------- journal
 
 def state_path(root):
@@ -410,7 +438,8 @@ def cmd_brief(args):
             brief = fh.read().strip()
     except OSError as e:
         die(f"cannot read the {args.role} brief: {e}")
-    print(f"Project root: {root}\nRun every `{DIR}/tf` command from the project root.\n")
+    print(f"Project root: {root}\nGit repository: {'yes' if in_git(root) else 'no'}\n"
+          f"Run every `{DIR}/tf` command from the project root.\n")
     print(brief.replace("{ID}", str(t["id"])))
     hint = graph_hint(root)
     if hint:
@@ -451,9 +480,13 @@ def cmd_move(args):
     con.execute("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?", (to, now(), t["id"]))
     log_event(con, t["id"], args.actor, frm, to, note)
     con.commit()
+    committed = ""
     if journal:
         append_journal(root, t, *journal)
+        committed = commit_journal(root, t)
     print(f"#{t['id']} {frm} -> {to}" + (" · journal entry added to STATE.md" if journal else ""))
+    if committed:
+        print(f"taskflow: {committed}")
     if frm == "ready" and to in ("review", "done"):      # the implementer just changed code
         status = refresh_graph(root)
         if status:
@@ -502,7 +535,7 @@ def cmd_dashboard(args):
         if t["status"] == "blocked":
             last = con.execute("SELECT note FROM events WHERE task_id = ? AND to_status = 'blocked' "
                                "ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
-            notes.append("needs owner: " + one_line(last["note"] if last else "", 70))
+            notes.append("needs owner: " + one_line(last["note"] if last else "", 110))
         waiting = open_deps(con, t["id"])
         if waiting:
             notes.append("waits on " + ", ".join(f"#{d}" for d in waiting))

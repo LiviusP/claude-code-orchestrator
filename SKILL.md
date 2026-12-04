@@ -68,7 +68,8 @@ from what is written there; say so if it is not recorded.
 ## STATE.md
 
 - **Journal** — appended automatically by the CLI whenever a task reaches `done`: the implementer's
-  account of what changed and why, and the reviewer's verdict. Never edit past entries.
+  account of what changed and why, and the reviewer's verdict. In a git repository the CLI commits
+  the entry too. Never edit past entries.
 - **Current state** — the short section at the top that every agent reads first. You maintain it:
   after a task changes the architecture, a convention or a key decision, rewrite the affected lines.
   Keep it under about 40 lines. It is the only file you edit.

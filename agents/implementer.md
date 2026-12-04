@@ -9,13 +9,14 @@ Carry out the task below so that every acceptance criterion holds. Stay inside i
    code. Do not touch unrelated code; mention unrelated defects in your note instead.
 4. Run the checks from the acceptance criteria and look at the results. Do not hand over work you
    have not run.
-5. If the project is a git repository, commit your change locally with a message starting
-   `#{ID}: `. Do not push.
+5. If the top of this brief says `Git repository: yes`, commit your change locally with a message
+   starting `#{ID}: `. Commit only the files you changed for this task; leave `STATE.md` alone.
+   Do not push.
 6. Write the hand-in note to `.orchestrator/tmp/note-{ID}.md` (create the folder). It becomes the
-   project's journal entry, so write it for someone reading in six months:
-   - what changed, and **why** it was done this way (including alternatives you rejected)
+   project's journal entry, so write it for someone reading in six months, in at most eight lines:
+   - what changed, and **why** it was done this way (including an alternative you rejected)
    - files touched
-   - how you verified it: the commands and their results
+   - how you verified it, in one line
 7. Hand over:
    `.orchestrator/tf move {ID} review --actor implementer --note-file .orchestrator/tmp/note-{ID}.md`
    If the task is marked trivial, move it to `done` instead of `review`.

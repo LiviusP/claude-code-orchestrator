@@ -190,6 +190,63 @@ class Flow(Project, unittest.TestCase):
             self.assertIn("run `init`", self.tf("list", ok=False, cwd=other))
 
 
+class Git(Project, unittest.TestCase):
+    """Journal commits and the git line in briefs."""
+
+    def git(self, *args):
+        p = subprocess.run(["git", "-C", self.root, *args], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def make_repo(self):
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+
+    def test_brief_states_whether_the_project_is_a_git_repository(self):
+        self.tf("add", "T")
+        self.assertIn("Git repository: no", self.tf("brief", "planner"))
+        self.make_repo()
+        self.assertIn("Git repository: yes", self.tf("brief", "planner"))
+
+    def test_done_commits_only_the_journal(self):
+        self.make_repo()
+        with open(os.path.join(self.root, "other.txt"), "w") as fh:
+            fh.write("unrelated, staged\n")
+        self.git("add", "other.txt")
+        tid = self.ready("Add login")
+        self.tf("move", tid, "review", "--note", "why")
+        self.assertEqual(self.git("log", "--oneline").count("\n"), 1)
+        out = self.tf("move", tid, "done", "--note", "ok")
+        self.assertIn("journal entry committed", out)
+        self.assertIn(f"#{tid}: journal entry", self.git("log", "-1", "--format=%s"))
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").split(), ["STATE.md"])
+        self.assertEqual(self.git("status", "--short").strip(), "A  other.txt")
+
+    def test_no_commit_outside_git_or_when_switched_off(self):
+        tid = self.ready(trivial=True)
+        self.assertNotIn("committed", self.tf("move", tid, "done", "--note", "n"))
+        self.make_repo()
+        tid = self.ready(trivial=True)
+        out = self.tf("move", tid, "done", "--note", "n",
+                      env={**os.environ, "TASKFLOW_NO_GRAPHIFY": "1", "TASKFLOW_NO_COMMIT": "1"})
+        self.assertNotIn("committed", out)
+        self.assertIn("STATE.md", self.git("status", "--short"))
+
+    def test_a_failing_commit_warns_but_the_move_stands(self):
+        self.make_repo()
+        hook = os.path.join(self.root, ".git", "hooks", "pre-commit")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\necho 'hook says no' >&2\nexit 1\n")
+        os.chmod(hook, 0o755)
+        tid = self.ready(trivial=True)
+        out = self.tf("move", tid, "done", "--note", "n")
+        self.assertIn("WARNING: could not commit STATE.md", out)
+        self.assertIn("status: done", self.tf("show", tid))
+
+
 class Graphify(Project, unittest.TestCase):
     """The optional graphify integration, driven by a stand-in `graphify` on PATH."""
 
